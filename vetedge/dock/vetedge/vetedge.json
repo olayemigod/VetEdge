@@ -1,0 +1,18 @@
+{
+ "doctype": "Dock",
+ "name": "vetedge",
+ "app": "vetedge",
+ "standard": 1,
+ "user": "",
+ "modified": "2026-12-25 19:30:00.000000",
+ "items": [
+  {
+   "link_type": "Sidebar",
+   "link_to": "Veterinary",
+   "title": "Veterinary",
+   "icon": "support",
+   "added": 0,
+   "hidden": 0
+  }
+ ]
+}
