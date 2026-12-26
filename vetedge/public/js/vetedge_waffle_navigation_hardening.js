@@ -160,8 +160,13 @@
 	}
 
 	function productMenuClick(event) {
+		if (event.target?.closest?.("[data-product-key], .edge-product-switcher-flyout")) return;
 		const panel = event.target?.closest?.(PANEL_SELECTOR);
 		if (!panel) return;
+		const owner = event.target?.closest?.(".edge-app-shell[data-edge-product]") ||
+			Array.from(document.querySelectorAll(".edge-app-shell[data-edge-product]")).find((shell) =>
+				shell.getClientRects().length && !shell.hidden && getComputedStyle(shell).visibility !== "hidden");
+		if (!owner || !["vetedge", "veterinary"].includes(String(owner.dataset.edgeProduct || "").toLowerCase())) return;
 		if (event.target?.closest?.("input, textarea, select, option")) return;
 		if (event.target?.closest?.(".edge-product-menu__close, [data-action='close'], [aria-label*='Close']")) return;
 
