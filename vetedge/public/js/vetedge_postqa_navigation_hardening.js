@@ -466,6 +466,12 @@
 	}
 
 	global.document?.addEventListener("click", (event) => {
+		if (event.target?.closest?.("[data-product-key], .edge-product-switcher-flyout")) return;
+		const shell = event.target?.closest?.(SHELL_SELECTOR);
+		if (shell && !["vetedge", "veterinary"].includes(String(shell.dataset?.edgeProduct || "").toLowerCase())) return;
+		if (!vetedgeShell()) return;
+		const resolved = runtime()?.resolveProductFromRoute?.(global.location?.pathname);
+		if (resolved?.key && !["vetedge", "veterinary"].includes(resolved.key)) return;
 		const directHome = event.target?.closest?.(`[${HOME_ATTRIBUTE}="1"]`);
 		if (directHome) {
 			event.preventDefault();

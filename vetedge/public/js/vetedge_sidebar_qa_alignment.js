@@ -413,6 +413,10 @@
 	document.addEventListener("click", (event) => {
 		const candidate = navigationCandidate(event);
 		if (!candidate) return;
+		const owner = event.target?.closest?.(".edge-app-shell[data-edge-product]") ||
+			Array.from(document.querySelectorAll(".edge-app-shell[data-edge-product]")).find((shell) =>
+				shell.getClientRects().length && !shell.hidden && getComputedStyle(shell).visibility !== "hidden");
+		if (owner && !["vetedge", "veterinary"].includes(String(owner.dataset.edgeProduct || "").toLowerCase())) return;
 
 		if (isNativeHospitalisationCandidate(candidate)) {
 			event.preventDefault();

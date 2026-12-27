@@ -386,6 +386,20 @@
 		state.observerActive = true;
 	}
 
+	function isVetProduct(product) {
+		return ["vetedge", "veterinary"].includes(String(product || "").trim().toLowerCase());
+	}
+
+	function ownsCurrentProduct(edgeUI) {
+		const route = String(window.location?.pathname || "");
+		const resolved = edgeUI?.resolveProductFromRoute?.(route);
+		if (resolved?.key) return isVetProduct(resolved.key);
+		if (/^\/(?:desk|app)\/(?:vetedge|veterinary)(?:[-/]|$)/i.test(route)) return true;
+		const visible = Array.from(document.querySelectorAll(".edge-app-shell[data-edge-product]"))
+			.filter((shell) => shell.getClientRects().length && !shell.hidden && window.getComputedStyle(shell).visibility !== "hidden");
+		return visible.length === 1 && isVetProduct(visible[0].dataset.edgeProduct);
+	}
+
 	function installShellAdapter(edgeUI, groups) {
 		if (edgeUI.__vetedgeProfessionalShellInstalled) return true;
 		const OriginalShell = edgeUI.components?.EdgeAppShell;
@@ -398,6 +412,7 @@
 			setup(_props, context) {
 				return () => {
 					const attrs = context.attrs || {};
+					if (!isVetProduct(attrs.product)) return Vue.h(OriginalShell, attrs, context.slots);
 					const suppliedMenu = Array.isArray(attrs.menuItems) && attrs.menuItems.length ? attrs.menuItems : groups;
 					const suppliedNavigate = attrs.onNavigate;
 					const onNavigate = (route) => {
@@ -431,6 +446,7 @@
 	}
 
 	function registerProfessionalMenu(edgeUI, groups) {
+		if (!ownsCurrentProduct(edgeUI)) return false;
 		if (typeof edgeUI.registerProductMenu !== "function") return false;
 		edgeUI.registerProductMenu({
 			product: "VetEdge",

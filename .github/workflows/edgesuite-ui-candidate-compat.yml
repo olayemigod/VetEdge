@@ -18,9 +18,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
 
+    env:
+      EDGESUITE_SHA: 8457509539e587a7ebce0c33d661c8843c52d77c
+
     services:
       mariadb:
-        image: mariadb:11.4
+        image: mariadb:11.8
         env:
           MARIADB_ROOT_PASSWORD: root
         ports:
@@ -80,7 +83,7 @@ jobs:
       - name: Create clean Frappe v16 bench
         run: |
           bench init \
-            --frappe-branch version-16 \
+            --frappe-branch v16.68.0 \
             --python "$(command -v python)" \
             --skip-assets \
             --skip-redis-config-generation \
@@ -95,14 +98,17 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: olayemigod/processedge-edge-suite-ui
-          ref: d50920b005da8dcf1bd1e35c1c88be8afedecfbf
+          ref: ${{ env.EDGESUITE_SHA }}
           path: edgesuite-ui-source
 
       - name: Fetch ERPNext, Payments, EdgeSuite UI, and VetEdge
         working-directory: frappe-bench
         run: |
-          bench get-app --branch version-16 --skip-assets https://github.com/frappe/erpnext.git
-          bench get-app --branch develop --skip-assets https://github.com/frappe/payments.git
+          bench get-app --branch v16.64.0 --skip-assets https://github.com/frappe/erpnext.git
+          bench get-app --branch version-16 --skip-assets https://github.com/frappe/payments.git
+          git -C apps/payments fetch --no-tags --depth=1 upstream cca07d9f9392e2ea0e521c5975151db9e4b6c321
+          git -C apps/payments checkout cca07d9f9392e2ea0e521c5975151db9e4b6c321
+          bench setup requirements --python payments
           bench get-app --skip-assets "$GITHUB_WORKSPACE/edgesuite-ui-source"
           bench get-app --skip-assets "$GITHUB_WORKSPACE"
 
@@ -125,7 +131,7 @@ jobs:
       - name: Build, migrate, and verify shared runtime
         working-directory: frappe-bench
         run: |
-          test "$(git -C apps/edgesuite_ui rev-parse HEAD)" = "d50920b005da8dcf1bd1e35c1c88be8afedecfbf"
+          test "$(git -C apps/edgesuite_ui rev-parse HEAD)" = "$EDGESUITE_SHA"
           grep -Eq '^__version__ = "1\.1\.0"$' apps/edgesuite_ui/edgesuite_ui/__init__.py
           bench build --app edgesuite_ui
           bench build --app vetedge

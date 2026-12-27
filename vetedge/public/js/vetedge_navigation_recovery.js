@@ -435,6 +435,9 @@
 			setup(_props, context) {
 				return () => {
 					const attrs = context.attrs || {};
+					if (!PRODUCT_KEYS.has(String(attrs.product || "").trim().toLowerCase())) {
+						return Vue.h(InnerShell, attrs, context.slots);
+					}
 					const groups = rewriteGroups(
 						Array.isArray(attrs.menuItems) && attrs.menuItems.length ? attrs.menuItems : groupsFromSidebar(),
 					);
@@ -510,6 +513,8 @@
 				if (event.defaultPrevented || event.button > 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 				const anchor = event.target?.closest?.("a[href]");
 				if (!anchor) return;
+				const owner = anchor.closest(".edge-app-shell[data-edge-product]");
+				if (!owner || !PRODUCT_KEYS.has(String(owner.dataset.edgeProduct || "").toLowerCase())) return;
 				try {
 					const url = new URL(anchor.href, window.location.origin);
 					if (url.origin !== window.location.origin || !(url.pathname === "/app" || url.pathname.startsWith("/app/"))) return;

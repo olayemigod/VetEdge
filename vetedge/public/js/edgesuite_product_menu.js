@@ -55,7 +55,10 @@
 	}
 
 	function edgeShellPresent() {
-		return Boolean(document.querySelector(".edge-app-shell[data-edge-product]"));
+		const resolved = edgeRuntime()?.resolveProductFromRoute?.(window.location.pathname);
+		if (resolved?.key && !["vetedge", "veterinary"].includes(resolved.key)) return false;
+		return Array.from(document.querySelectorAll(".edge-app-shell[data-edge-product='vetedge'], .edge-app-shell[data-edge-product='veterinary']"))
+			.some((shell) => shell.getClientRects().length && !shell.hidden && window.getComputedStyle(shell).visibility !== "hidden");
 	}
 
 	function debugEnabled() {
@@ -258,6 +261,7 @@
 	}
 
 	function registerEdgeUI() {
+		if (!edgeShellPresent()) return result(false, "foreign-shell", null);
 		const edgeUI = edgeRuntime();
 		const sections = normalizeSections();
 		if (!edgeUI || typeof edgeUI.registerProductMenu !== "function" || !sections.length) {
@@ -335,7 +339,7 @@
 			document.addEventListener("keydown", (event) => {
 				if (event.key === "Escape") {
 					closeFallback();
-					edgeRuntime()?.closeProductMenu?.();
+					if (edgeShellPresent()) edgeRuntime()?.closeProductMenu?.();
 				}
 			});
 		}
@@ -349,7 +353,6 @@
 		state.lastError = null;
 		if (!edgeShellPresent()) {
 			removeFallback();
-			edgeRuntime()?.closeProductMenu?.();
 			state.mode = "native-desk-hidden";
 			return result(false, "native-desk-hidden", null);
 		}
@@ -374,8 +377,8 @@
 
 	function unmount() {
 		window.clearTimeout(scheduledMount);
+		if (edgeShellPresent()) edgeRuntime()?.closeProductMenu?.();
 		removeFallback();
-		edgeRuntime()?.closeProductMenu?.();
 		state.mode = null;
 		return { unmounted: true };
 	}
@@ -390,7 +393,6 @@
 		scheduledMount = window.setTimeout(() => {
 			if (!edgeShellPresent()) {
 				removeFallback();
-				edgeRuntime()?.closeProductMenu?.();
 				state.mode = "native-desk-hidden";
 				return;
 			}

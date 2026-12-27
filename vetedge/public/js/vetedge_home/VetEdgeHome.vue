@@ -32,7 +32,8 @@
 				<section class="vetedge-home-controls" aria-label="Veterinary Home operating context">
 					<div class="vetedge-home-control">
 						<label for="vetedge-home-branch">Working branch</label>
-						<select id="vetedge-home-branch" v-model="selectedBranch" class="form-control input-sm" :disabled="loading" @change="applyContext">
+						<strong v-if="managedWorkingBranch" id="vetedge-home-branch">{{ branchName }}</strong>
+						<select v-else id="vetedge-home-branch" v-model="selectedBranch" class="form-control input-sm" :disabled="loading" @change="applyContext">
 							<option v-for="option in payload.context?.branch_options || []" :key="option.value" :value="option.value">
 								{{ option.label }}{{ option.company ? ` · ${option.company}` : '' }}
 							</option>
@@ -211,10 +212,15 @@ const ICON_GLYPHS = Object.freeze({
 });
 const DRILLDOWN_PAGE_LENGTH = 25;
 
+function sharedWorkingBranchConfig() {
+	const config = window.frappe?.boot?.processedge_shared_branch_context;
+	return config?.enabled === true && config.managed_products?.includes('vetedge') ? config : null;
+}
+
 function readInitialContext() {
 	const params = new URLSearchParams(window.location.search || '');
 	return {
-		branch: params.get('branch') || '',
+		branch: sharedWorkingBranchConfig() ? '' : params.get('branch') || '',
 		date: params.get('date') || '',
 	};
 }
@@ -238,6 +244,7 @@ export default {
 		};
 	},
 	computed: {
+		managedWorkingBranch() { return Boolean(sharedWorkingBranchConfig()); },
 		identity() {
 			return frappe.boot?.edgesuite_ui_identity?.vetedge || frappe.boot?.vetedge_ui_identity || {};
 		},
@@ -321,9 +328,18 @@ export default {
 			this.loading = true;
 			this.error = '';
 			try {
+				const config = sharedWorkingBranchConfig();
+				if (config) {
+					const shared = await frappe.call({method: config.get_context, args: {product_key:'vetedge'}, type:'GET'});
+					if (!shared?.message?.active) {
+						this.payload = {primary_persona:{},personas:[],context:{},metrics:[],attention:[],quick_actions:[]};
+						this.error = __('Choose your working branch in the header before opening Veterinary Home.');
+						return;
+					}
+				}
 				const response = await frappe.call('vetedge.services.home.get_home_payload', {
 					operational_date: this.selectedDate || undefined,
-					branch: this.selectedBranch || undefined,
+					branch: config ? undefined : this.selectedBranch || undefined,
 				});
 				this.payload = response?.message || this.payload;
 				this.selectedBranch = this.payload.context?.branch_value || this.selectedBranch || '';

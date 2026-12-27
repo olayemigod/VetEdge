@@ -166,7 +166,18 @@ def _get_local_fallback_context(user: str | None = None) -> dict:
 
 def get_current_vetedge_context(user: str | None = None) -> dict:
 	if not should_show_coreedge_controls():
-		return _get_local_fallback_context(user)
+		context = _get_local_fallback_context(user)
+		providers = frappe.get_hooks("processedge_branch_current_providers", default=[])
+		if len(providers) > 1:
+			frappe.throw(_("Shared branch configuration is ambiguous."), frappe.PermissionError)
+		if providers:
+			shared = frappe.get_attr(providers[0])("vetedge", user=user)
+			if shared:
+				context.update({
+					"company": shared["company"], "active_company": shared["company"],
+					"branch": shared["branch"], "active_branch": shared["branch"],
+				})
+		return context
 	try:
 		from coreedge.adapters.context import get_current_context
 		context = get_current_context(user=user)
