@@ -36,7 +36,7 @@ function installApprovedDrilldownNavigation(component) {
 			openDrilldownRecord(row) {
 				const name = row?.name;
 				const doctype = this.drilldown?.doctype;
-				if (!name || !doctype) return;
+				if (this.reportingCompany || !name || !doctype) return;
 				const route = approvedDrilldownRoute(doctype, name);
 				if (!route) {
 					frappe.msgprint(__('This record does not have an approved Veterinary Home drill-through.'));

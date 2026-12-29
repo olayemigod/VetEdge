@@ -3,7 +3,7 @@
 		product="vetedge"
 		title="Veterinary"
 		:tenant-name="identity.tenant_name || ''"
-		:branch-name="branchName"
+		:branch-name="workingBranchName"
 		:user-name="userName"
 		active-route="/desk/vetedge"
 		@navigate="openRoute"
@@ -19,6 +19,17 @@
 				/>
 			</template>
 
+			<section v-if="managedWorkingBranch && reportingCompanies.length" class="vetedge-home-controls" aria-label="Veterinary Home view scope">
+				<div class="vetedge-home-control">
+					<label for="vetedge-home-view">View mode</label>
+					<select id="vetedge-home-view" v-model="reportingCompany" class="form-control input-sm" :disabled="loading" @change="applyContext">
+						<option value="">Working branch</option>
+						<option v-for="company in reportingCompanies" :key="company" :value="company">All permitted branches · {{ company }}</option>
+					</select>
+				</div>
+				<span v-if="reportingCompany">Read-only consolidated view. Your working branch is unchanged.</span>
+			</section>
+
 			<EdgeLoadingState v-if="loading && !payload.metrics.length" message="Preparing your Veterinary action centre..." :skeleton="true" />
 			<EdgeErrorState
 				v-else-if="error && !payload.metrics.length"
@@ -28,11 +39,20 @@
 				@retry="loadHome"
 			/>
 
+			<div v-else-if="selectionRequired" class="vetedge-home-clear-state" role="status">
+				<EdgeEmptyState
+					:title="sharedChoices.length ? 'Select your working branch to continue' : 'No branch assigned'"
+					:description="sharedChoices.length ? 'Choose a branch to load Veterinary Home.' : 'Contact your administrator to arrange permitted branch access.'"
+					icon="map-pin"
+				/>
+				<component v-if="sharedChoices.length && branchPicker" :is="branchPicker" product="vetedge" />
+				<span v-else-if="sharedChoices.length">Use the working branch selector in the header.</span>
+			</div>
 			<template v-else>
 				<section class="vetedge-home-controls" aria-label="Veterinary Home operating context">
 					<div class="vetedge-home-control">
 						<label for="vetedge-home-branch">Working branch</label>
-						<strong v-if="managedWorkingBranch" id="vetedge-home-branch">{{ branchName }}</strong>
+						<strong v-if="managedWorkingBranch" id="vetedge-home-branch">{{ workingBranchName }}</strong>
 						<select v-else id="vetedge-home-branch" v-model="selectedBranch" class="form-control input-sm" :disabled="loading" @change="applyContext">
 							<option v-for="option in payload.context?.branch_options || []" :key="option.value" :value="option.value">
 								{{ option.label }}{{ option.company ? ` · ${option.company}` : '' }}
@@ -139,7 +159,7 @@
 							<small>{{ drilldown.total }} total · {{ drilldown.context?.branch_label }} · {{ drilldown.metric?.scope_label }}</small>
 						</div>
 						<div class="vetedge-home-drilldown-actions">
-							<button v-if="drilldown.metric?.route" type="button" class="edge-button" @click="openRoute(drilldown.metric.route)">Open operational workspace</button>
+							<button v-if="drilldown.metric?.route && !reportingCompany" type="button" class="edge-button" @click="openRoute(drilldown.metric.route)">Open operational workspace</button>
 							<button type="button" class="edge-button" @click="closeDrilldown">Close</button>
 						</div>
 					</div>
@@ -168,7 +188,7 @@
 					</EdgeDataTable>
 				</section>
 
-				<section class="vetedge-home-section" aria-labelledby="vetedge-home-actions-heading">
+				<section v-if="!reportingCompany" class="vetedge-home-section" aria-labelledby="vetedge-home-actions-heading">
 					<div class="vetedge-home-section-heading">
 						<div>
 							<span>Work faster</span>
@@ -232,6 +252,11 @@ export default {
 		return {
 			loading: true,
 			error: '',
+			sharedChoices: [],
+			sharedActive: null,
+			selectionRequired: false,
+			reportingCompany: '',
+			loadGeneration: 0,
 			selectedBranch: initial.branch,
 			selectedDate: initial.date,
 			payload: {
@@ -245,6 +270,20 @@ export default {
 	},
 	computed: {
 		managedWorkingBranch() { return Boolean(sharedWorkingBranchConfig()); },
+		branchPicker() {
+			const runtime = window.EdgeSuiteUI || window.EdgeUI;
+			return runtime?.getComponent?.('EdgeSharedWorkingBranchControl') || null;
+		},
+		reportingCompanies() {
+			const counts = new Map();
+			for (const choice of this.sharedChoices) {
+				if (choice.company) counts.set(choice.company, (counts.get(choice.company) || 0) + 1);
+			}
+			return [...counts].filter(([, count]) => count > 1).map(([company]) => company).sort();
+		},
+		workingBranchName() {
+			return this.managedWorkingBranch ? (this.sharedActive?.label || 'Select working branch') : this.branchName;
+		},
 		identity() {
 			return frappe.boot?.edgesuite_ui_identity?.vetedge || frappe.boot?.vetedge_ui_identity || {};
 		},
@@ -254,6 +293,8 @@ export default {
 			return info.fullname || info.full_name || user;
 		},
 		branchName() {
+			if (this.reportingCompany) return `All permitted branches · ${this.reportingCompany}`;
+			if (this.managedWorkingBranch) return this.sharedActive?.label || 'Select working branch';
 			return this.payload.context?.branch_label
 				|| frappe.boot?.edgesuite_product_menu?.branch
 				|| frappe.defaults?.get_user_default?.('branch')
@@ -314,7 +355,7 @@ export default {
 		},
 		updateLocation() {
 			const url = new URL(window.location.href);
-			if (this.selectedBranch) url.searchParams.set('branch', this.selectedBranch);
+			if (!this.managedWorkingBranch && this.selectedBranch) url.searchParams.set('branch', this.selectedBranch);
 			else url.searchParams.delete('branch');
 			if (this.selectedDate) url.searchParams.set('date', this.selectedDate);
 			else url.searchParams.delete('date');
@@ -325,30 +366,45 @@ export default {
 			await this.loadHome();
 		},
 		async loadHome() {
+			const generation = ++this.loadGeneration;
 			this.loading = true;
 			this.error = '';
+			this.selectionRequired = false;
+			this.closeDrilldown();
+			const empty = () => ({primary_persona:{},personas:[],context:{},metrics:[],attention:[],quick_actions:[]});
 			try {
 				const config = sharedWorkingBranchConfig();
 				if (config) {
+					this.payload = empty();
 					const shared = await frappe.call({method: config.get_context, args: {product_key:'vetedge'}, type:'GET'});
-					if (!shared?.message?.active) {
-						this.payload = {primary_persona:{},personas:[],context:{},metrics:[],attention:[],quick_actions:[]};
-						this.error = __('Choose your working branch in the header before opening Veterinary Home.');
+					if (generation !== this.loadGeneration) return;
+					this.sharedChoices = shared?.message?.choices || [];
+					this.sharedActive = shared?.message?.active || null;
+					if (this.reportingCompany && !this.reportingCompanies.includes(this.reportingCompany)) {
+						this.reportingCompany = '';
+						this.error = __('Your selected reporting scope is no longer available.');
+						return;
+					}
+					if (!this.sharedActive && !this.reportingCompany) {
+						this.selectionRequired = true;
 						return;
 					}
 				}
 				const response = await frappe.call('vetedge.services.home.get_home_payload', {
 					operational_date: this.selectedDate || undefined,
 					branch: config ? undefined : this.selectedBranch || undefined,
+					reporting_company: config ? this.reportingCompany || undefined : undefined,
 				});
+				if (generation !== this.loadGeneration) return;
 				this.payload = response?.message || this.payload;
 				this.selectedBranch = this.payload.context?.branch_value || this.selectedBranch || '';
 				this.selectedDate = this.payload.context?.operational_date || this.selectedDate || '';
 				this.updateLocation();
 			} catch (error) {
+				if (generation !== this.loadGeneration) return;
 				this.error = error?.message || __('Veterinary Home could not be loaded.');
 			} finally {
-				this.loading = false;
+				if (generation === this.loadGeneration) this.loading = false;
 			}
 		},
 		async openMetric(metricKey) {
@@ -364,16 +420,19 @@ export default {
 		},
 		async loadDrilldown(start = 0) {
 			if (!this.drilldown.metricKey) return;
+			const generation = this.loadGeneration;
 			this.drilldown.loading = true;
 			this.drilldown.error = '';
 			try {
 				const response = await frappe.call('vetedge.services.home.get_metric_drilldown', {
 					metric_key: this.drilldown.metricKey,
 					operational_date: this.selectedDate || undefined,
-					branch: this.selectedBranch || undefined,
+					branch: this.managedWorkingBranch ? undefined : this.selectedBranch || undefined,
+					reporting_company: this.managedWorkingBranch ? this.reportingCompany || undefined : undefined,
 					limit_start: start,
 					limit_page_length: this.drilldown.pageLength,
 				});
+				if (generation !== this.loadGeneration || !this.drilldown.open) return;
 				const result = response?.message || {};
 				this.drilldown = {
 					...this.drilldown,
@@ -390,6 +449,7 @@ export default {
 				};
 				this.reconcileMetricCount(this.drilldown.metricKey, this.drilldown.total);
 			} catch (error) {
+				if (generation !== this.loadGeneration || !this.drilldown.open) return;
 				this.drilldown.loading = false;
 				this.drilldown.error = error?.message || __('The exact card records could not be loaded.');
 			}
@@ -407,7 +467,7 @@ export default {
 			};
 		},
 		openDrilldownRecord(row) {
-			if (!row?.name || !this.drilldown.doctype) return;
+			if (this.reportingCompany || !row?.name || !this.drilldown.doctype) return;
 			if (frappe.set_route) {
 				frappe.set_route('Form', this.drilldown.doctype, row.name);
 				return;
