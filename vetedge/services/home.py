@@ -912,10 +912,48 @@ def _build_attention(metrics: list[dict]) -> list[dict]:
 	return sorted(attention, key=lambda row: (-row["priority"], row["title"]))[:6]
 
 
+def _shared_home_directory(user):
+	providers = frappe.get_hooks("processedge_branch_reporting_providers", default=[])
+	if not providers:
+		return None
+	if len(providers) != 1:
+		frappe.throw(_("Shared branch configuration is ambiguous."), frappe.PermissionError)
+	return frappe.get_attr(providers[0])("vetedge", user=user)
+
+
+def _resolve_home_scope(user, branch=None, reporting_company=None):
+	"""Managed reports are explicitly scoped; a blank branch never grants access."""
+	directory = _shared_home_directory(user)
+	if directory is None:
+		if reporting_company:
+			frappe.throw(_("Shared reporting scope is unavailable."), frappe.PermissionError)
+		resolved, assigned, global_access = _current_branch(user, branch)
+		return resolved, assigned, global_access, None
+
+	choices = directory.get("choices") or []
+	active = directory.get("active")
+	if reporting_company:
+		if branch:
+			frappe.throw(_("Select either a working branch or a reporting company."), frappe.ValidationError)
+		company = str(reporting_company).strip()
+		assigned = list(dict.fromkeys(row["branch"] for row in choices if row.get("company") == company and row.get("branch")))
+		if len(assigned) < 2:
+			frappe.throw(_("No permitted multi-branch reporting scope exists for this Company."), frappe.PermissionError)
+		return "", assigned, False, {"directory": choices, "company": company}
+	if not active or not active.get("branch"):
+		frappe.throw(_("Select your working branch to continue."), frappe.ValidationError)
+	resolved = active["branch"]
+	if branch and branch != resolved:
+		frappe.throw(_("The requested branch is not your active working branch."), frappe.PermissionError)
+	# The provider intersected Foundation and native product permissions.
+	return resolved, [resolved], False, {"directory": choices, "company": ""}
+
+
 def _home_state(
 	operational_date: str | None = None,
 	branch: str | None = None,
-) -> tuple[str, list[dict], str, list[str], bool, str, list[dict]]:
+	reporting_company: str | None = None,
+) -> tuple:
 	user = _require_access()
 	roles = get_user_roles(user)
 	personas = _matched_personas(roles)
@@ -923,7 +961,7 @@ def _home_state(
 		frappe.throw(_("No Veterinary operational role is assigned to this user."), frappe.PermissionError)
 
 	resolved_date = _resolve_operational_date(operational_date)
-	resolved_branch, assigned_branches, global_access = _current_branch(user, branch)
+	resolved_branch, assigned_branches, global_access, managed_scope = _resolve_home_scope(user, branch, reporting_company)
 	persona_keys = {persona["key"] for persona in personas}
 	metrics = _build_metrics(
 		user,
@@ -941,6 +979,7 @@ def _home_state(
 		global_access,
 		resolved_date,
 		metrics,
+		managed_scope,
 	)
 
 
@@ -948,6 +987,7 @@ def _home_state(
 def get_home_payload(
 	operational_date: str | None = None,
 	branch: str | None = None,
+	reporting_company: str | None = None,
 ) -> dict:
 	(
 		user,
@@ -957,9 +997,14 @@ def get_home_payload(
 		global_access,
 		resolved_date,
 		metrics,
-	) = _home_state(operational_date, branch)
+		managed_scope,
+	) = _home_state(operational_date, branch, reporting_company)
 
-	branch_options = _branch_options(user, assigned_branches, global_access, resolved_branch)
+	branch_options = (
+		[{"value": row["branch"], "label": row["label"], "company": row["company"]} for row in managed_scope["directory"]]
+		if managed_scope is not None
+		else _branch_options(user, assigned_branches, global_access, resolved_branch)
+	)
 	selected_branch_value = resolved_branch or ALL_BRANCHES_KEY
 
 	return {
@@ -970,6 +1015,7 @@ def get_home_payload(
 			"branch": resolved_branch,
 			"branch_value": selected_branch_value,
 			"branch_label": resolved_branch or _("All permitted branches"),
+			"reporting_company": (managed_scope or {}).get("company", ""),
 			"branch_options": branch_options,
 			"assigned_branches": assigned_branches,
 			"global_branch_access": global_access,
@@ -980,7 +1026,7 @@ def get_home_payload(
 		},
 		"metrics": [_public_metric(metric) for metric in metrics],
 		"attention": _build_attention(metrics),
-		"quick_actions": _build_actions(personas),
+		"quick_actions": [] if reporting_company else _build_actions(personas),
 		"refresh_seconds": HOME_REFRESH_SECONDS,
 	}
 
@@ -992,6 +1038,7 @@ def get_metric_drilldown(
 	branch: str | None = None,
 	limit_start: int = 0,
 	limit_page_length: int = HOME_PAGE_LENGTH,
+	reporting_company: str | None = None,
 ) -> dict:
 	if not metric_key:
 		frappe.throw(_("Select a Veterinary Home metric to open."), frappe.ValidationError)
@@ -1004,7 +1051,8 @@ def get_metric_drilldown(
 		global_access,
 		resolved_date,
 		metrics,
-	) = _home_state(operational_date, branch)
+		managed_scope,
+	) = _home_state(operational_date, branch, reporting_company)
 
 	metric = next((row for row in metrics if row.get("key") == metric_key), None)
 	if not metric or not metric.get("_query"):
@@ -1043,6 +1091,7 @@ def get_metric_drilldown(
 		"context": {
 			"branch": resolved_branch,
 			"branch_label": resolved_branch or _("All permitted branches"),
+			"reporting_company": (managed_scope or {}).get("company", ""),
 			"assigned_branches": assigned_branches,
 			"global_branch_access": global_access,
 			"operational_date": resolved_date,

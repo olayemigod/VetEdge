@@ -40,16 +40,19 @@ function installVetEdgeHomeFinalQaFixes(view) {
 
 	view.loadDrilldown = async function loadFinalQaDrilldown(start = 0) {
 		if (!this.drilldown?.metricKey) return;
+		const generation = this.loadGeneration;
 		this.drilldown.loading = true;
 		this.drilldown.error = "";
 		try {
 			const response = await frappe.call(VETEDGE_HOME_DRILLDOWN_METHOD, {
 				metric_key: this.drilldown.metricKey,
 				operational_date: this.selectedDate || undefined,
-				branch: this.selectedBranch || undefined,
+				branch: this.managedWorkingBranch ? undefined : this.selectedBranch || undefined,
+				reporting_company: this.managedWorkingBranch ? this.reportingCompany || undefined : undefined,
 				limit_start: start,
 				limit_page_length: this.drilldown.pageLength || VETEDGE_HOME_DRILLDOWN_PAGE_LENGTH,
 			});
+			if (generation !== this.loadGeneration || !this.drilldown.open) return;
 			const result = response?.message || {};
 			this.drilldown = {
 				...this.drilldown,
@@ -66,13 +69,14 @@ function installVetEdgeHomeFinalQaFixes(view) {
 			};
 			this.reconcileMetricCount?.(this.drilldown.metricKey, this.drilldown.total);
 		} catch (error) {
+			if (generation !== this.loadGeneration || !this.drilldown.open) return;
 			this.drilldown.loading = false;
 			this.drilldown.error = error?.message || __("The exact card records could not be loaded.");
 		}
 	};
 
 	view.openDrilldownRecord = function openFinalQaDrilldownRecord(row) {
-		if (!row?.name || !this.drilldown?.doctype) return;
+		if (this.reportingCompany || !row?.name || !this.drilldown?.doctype) return;
 		const route = exactVetEdgeHomeRecordRoute(this.drilldown.doctype, row.name);
 		if (route) {
 			// Exact EdgeSuite deep links rely on their query string. The shared
@@ -140,6 +144,7 @@ frappe.pages["vetedge"].on_page_show = function (wrapper) {
 			"EdgeInput",
 			"EdgeLoadingState",
 			"EdgeErrorState",
+			"EdgeEmptyState",
 		];
 		const missing = required.filter((name) => !runtime?.components?.[name]);
 		if (!runtime?.createEdgeApp || missing.length) {

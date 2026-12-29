@@ -286,3 +286,78 @@ class TestVetEdgeHomeContract(TestCase):
 				"frappe.client.submit",
 			):
 				self.assertNotIn(forbidden, content)
+
+
+class TestManagedVeterinaryReportingScope(TestCase):
+	def setUp(self):
+		import ast
+		from types import SimpleNamespace
+		from unittest.mock import Mock
+
+		def deny(message, exc):
+			raise exc(message)
+
+		self.directory = Mock(return_value={
+			"active": None,
+			"choices": [
+				{"branch": "HQ", "company": "A"},
+				{"branch": "East", "company": "A"},
+				{"branch": "Other", "company": "B"},
+			],
+		})
+		self.legacy = Mock(return_value=("", ["HQ", "East"], False))
+		namespace = {
+			"frappe": SimpleNamespace(throw=deny, PermissionError=PermissionError, ValidationError=ValueError),
+			"_": lambda message: message,
+			"_shared_home_directory": self.directory,
+			"_current_branch": self.legacy,
+		}
+		tree = ast.parse(HOME_SERVICE.read_text(encoding="utf-8"))
+		function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_resolve_home_scope")
+		exec(compile(ast.Module(body=[function], type_ignores=[]), str(HOME_SERVICE), "exec"), namespace)
+		self.resolve = namespace["_resolve_home_scope"]
+
+	def test_missing_working_branch_is_denied_by_server(self):
+		with self.assertRaises(ValueError):
+			self.resolve("staff@example.com")
+		self.legacy.assert_not_called()
+
+	def test_company_reporting_is_explicit_restricted_and_independent(self):
+		branch, branches, global_access, meta = self.resolve("staff@example.com", reporting_company="A")
+		self.assertEqual((branch, branches, global_access, meta["company"]), ("", ["HQ", "East"], False, "A"))
+		self.assertIsNone(self.directory.return_value["active"])
+		with self.assertRaises(PermissionError):
+			self.resolve("staff@example.com", reporting_company="B")
+		with self.assertRaises(ValueError):
+			self.resolve("staff@example.com", branch="HQ", reporting_company="A")
+
+	def test_forged_branch_and_legacy_all_sentinel_cannot_override_working_branch(self):
+		self.directory.return_value["active"] = {"branch": "HQ", "company": "A"}
+		self.assertEqual(self.resolve("staff@example.com")[:3], ("HQ", ["HQ"], False))
+		for branch in ("East", "__all__"):
+			with self.assertRaises(PermissionError):
+				self.resolve("staff@example.com", branch=branch)
+
+	def test_disabled_foundation_retains_legacy_contract(self):
+		self.directory.return_value = None
+		self.assertEqual(self.resolve("staff@example.com")[:3], ("", ["HQ", "East"], False))
+		with self.assertRaises(PermissionError):
+			self.resolve("staff@example.com", reporting_company="A")
+
+	def test_both_read_endpoints_use_same_report_scope_and_hide_actions(self):
+		service = HOME_SERVICE.read_text()
+		self.assertEqual(service.count("_home_state(operational_date, branch, reporting_company)"), 2)
+		self.assertIn("[] if reporting_company else _build_actions(personas)", service)
+		page = HOME_COMPONENT.read_text()
+		self.assertIn("selectionRequired = true", page)
+		self.assertIn("this.reportingCompany || undefined", page)
+		self.assertIn("this.reportingCompany || !row?.name", page)
+
+	def test_real_bundle_and_desk_override_preserve_consolidated_guard(self):
+		loader = HOME_LOADER.read_text()
+		bundle = HOME_BUNDLE.read_text()
+		self.assertIn("reporting_company: this.managedWorkingBranch ? this.reportingCompany", loader)
+		self.assertIn("this.reportingCompany || !row?.name", loader)
+		self.assertIn("this.reportingCompany || !name || !doctype", bundle)
+		self.assertIn("generation !== this.loadGeneration", loader)
+		self.assertIn("reporting_company=reporting_company", (HOME_SERVICE.parent / "home_postqa.py").read_text())

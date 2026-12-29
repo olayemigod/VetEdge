@@ -13,6 +13,7 @@ def get_metric_drilldown(
     branch: str | None = None,
     limit_start: int = 0,
     limit_page_length: int = home_service.HOME_PAGE_LENGTH,
+    reporting_company: str | None = None,
 ) -> dict:
     """Return the canonical Home drill-down with readable Link labels.
 
@@ -27,6 +28,7 @@ def get_metric_drilldown(
         branch=branch,
         limit_start=limit_start,
         limit_page_length=limit_page_length,
+        reporting_company=reporting_company,
     )
 
     doctype = str(result.get("doctype") or "").strip()
